@@ -67,6 +67,6 @@ cargo test
 cargo clippy --all-targets
 ```
 
-## Fonts
+## License
 
-Geist and Lora are distributed under the SIL Open Font License 1.1; the license texts are in [assets/fonts](assets/fonts).
+Polka is available under the [MIT License](LICENSE). The Geist and Lora fonts are distributed under the SIL Open Font License 1.1; the license texts are in [assets/fonts](assets/fonts).

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A file explorer for Windows that shows what takes up space"
 repository = "https://github.com/Jourloy/Polka"
+license = "MIT"
 
 [dependencies]
 futures = "0.3"
