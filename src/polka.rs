@@ -143,7 +143,7 @@ pub struct Inside {
     pub largest: Vec<(Entry, u64)>,
 }
 
-/// Files on their way to another folder of this window.
+/// Files on their way to another folder of this window. Outside it Windows carries them.
 #[derive(Clone)]
 pub struct Dragged(pub Vec<PathBuf>);
 
@@ -1086,6 +1086,22 @@ impl Polka {
         } else {
             self.run(FileOp::Move { from, to }, window, cx);
         }
+    }
+
+    /// Lets dragged files go on to other programs once the mouse leaves the window.
+    pub fn carry_out(&mut self, dragged: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = window_id(window);
+        if !shell::mouse_left(owner) {
+            return;
+        }
+        cx.stop_active_drag(window);
+        let result = shell::carry(dragged.0.clone(), owner);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(error)) = result.await {
+                let _ = this.update(cx, |this, cx| this.say(error.message(), cx));
+            }
+        })
+        .detach();
     }
 
     pub fn recycle(&mut self, _: &Recycle, window: &mut Window, cx: &mut Context<Self>) {

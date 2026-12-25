@@ -1,7 +1,9 @@
 //! Everything that goes through Windows itself: copying and deleting files, the clipboard,
 //! drives, known folders and change notifications.
 
+use futures::channel::oneshot;
 use std::{
+    cell::RefCell,
     ffi::c_void,
     mem::size_of,
     path::{Path, PathBuf},
@@ -24,25 +26,28 @@ use windows::{
         System::{
             Com::{
                 CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-                CoTaskMemFree, CoUninitialize,
+                CoTaskMemFree, CoUninitialize, IDataObject,
             },
             DataExchange::{
                 CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
                 RegisterClipboardFormatW, SetClipboardData,
             },
             Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock},
-            Ole::CF_HDROP,
+            Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE},
             Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
         },
         UI::{
             Shell::{
-                DROPFILES, DragQueryFileW, FILEOPERATION_FLAGS, FOF_ALLOWUNDO,
-                FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FileOperation,
-                HDROP, IFileOperation, IShellItem, KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST,
-                SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW,
-                SHGetKnownFolderPath, ShellExecuteExW,
+                BHID_DataObject, Common::ITEMIDLIST, DROPFILES, DragQueryFileW,
+                FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING,
+                FOFX_RECYCLEONDELETE, FileOperation, HDROP, IFileOperation, ILFree, IShellItem,
+                KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
+                SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
+                SHELLEXECUTEINFOW, SHGetKnownFolderPath, SHParseDisplayName, ShellExecuteExW,
             },
-            WindowsAndMessaging::SW_SHOWNORMAL,
+            WindowsAndMessaging::{
+                GetCursorPos, KillTimer, SW_SHOWNORMAL, SetTimer, WindowFromPoint,
+            },
         },
     },
     core::{GUID, HSTRING, PCWSTR, Result, w},
@@ -182,9 +187,6 @@ fn execute(
 
 // Clipboard: the same formats File Explorer uses, so files can be copied between the two.
 
-const DROPEFFECT_COPY: u32 = 1;
-const DROPEFFECT_MOVE: u32 = 2;
-
 struct Clipboard;
 
 impl Clipboard {
@@ -228,8 +230,63 @@ pub fn put_files(paths: &[PathBuf], cut: bool) -> Result<()> {
         let mut bytes = bytes_of(&header).to_vec();
         bytes.extend(names.iter().flat_map(|unit| unit.to_le_bytes()));
         put(CF_HDROP.0 as u32, &bytes)?;
-        put(effect_format(), &effect.to_le_bytes())
+        put(effect_format(), &effect.0.to_le_bytes())
     }
+}
+
+type Carried = (Vec<PathBuf>, isize, oneshot::Sender<Result<()>>);
+
+thread_local! {
+    static CARRIED: RefCell<Option<Carried>> = const { RefCell::new(None) };
+}
+
+/// True when the mouse is over another program, even one that covers a part of our window.
+pub fn mouse_left(owner: isize) -> bool {
+    let mut at = POINT::default();
+    unsafe { GetCursorPos(&mut at).is_ok() && WindowFromPoint(at).0 as isize != owner }
+}
+
+/// Hands the files under the pressed mouse button over to Windows, to be dropped on any program.
+/// The answer comes when the button is released.
+///
+/// Windows runs a message loop of its own meanwhile, and that loop needs the window's thread. It
+/// starts from a timer, because inside a GPUI call the window would be locked, and inside a GPUI
+/// task all other tasks would wait.
+pub fn carry(paths: Vec<PathBuf>, owner: isize) -> oneshot::Receiver<Result<()>> {
+    let (report, result) = oneshot::channel();
+    CARRIED.set(Some((paths, owner, report)));
+    if unsafe { SetTimer(None, 0, 0, Some(start_carrying)) } == 0 {
+        CARRIED.take();
+    }
+    result
+}
+
+extern "system" fn start_carrying(_: HWND, _: u32, timer: usize, _: u32) {
+    let _ = unsafe { KillTimer(None, timer) };
+    if let Some((paths, owner, report)) = CARRIED.take() {
+        let owner = HWND(owner as *mut c_void);
+        // Whoever takes the files copies or moves them; nothing is deleted here.
+        let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+        let result = data_object(&paths)
+            .and_then(|data| unsafe { SHDoDragDrop(Some(owner), &data, None, allowed) });
+        let _ = report.send(result.map(|_| ()));
+    }
+}
+
+/// The files the way File Explorer describes them to other programs.
+fn data_object(paths: &[PathBuf]) -> Result<IDataObject> {
+    let mut ids: Vec<*const ITEMIDLIST> = Vec::new();
+    let mut parse = || unsafe {
+        for path in paths {
+            let mut id = std::ptr::null_mut();
+            SHParseDisplayName(&HSTRING::from(path.as_path()), None, &mut id, 0, None)?;
+            ids.push(id);
+        }
+        SHCreateShellItemArrayFromIDLists(&ids)?.BindToHandler(None, &BHID_DataObject)
+    };
+    let data = parse();
+    ids.iter().for_each(|id| unsafe { ILFree(Some(*id)) });
+    data
 }
 
 fn bytes_of<T>(value: &T) -> &[u8] {
@@ -251,23 +308,27 @@ unsafe fn put(format: u32, bytes: &[u8]) -> Result<()> {
     }
 }
 
-/// The files on the clipboard and whether they were cut.
-pub fn take_files() -> Option<(Vec<PathBuf>, bool)> {
-    let _clipboard = Clipboard::open().ok()?;
+unsafe fn file_names(drop: HDROP) -> Vec<PathBuf> {
     unsafe {
-        let drop = HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0);
-        let count = DragQueryFileW(drop, u32::MAX, None);
-        let paths = (0..count)
+        (0..DragQueryFileW(drop, u32::MAX, None))
             .map(|i| {
                 let mut name = vec![0; DragQueryFileW(drop, i, None) as usize + 1];
                 let length = DragQueryFileW(drop, i, Some(&mut name)) as usize;
                 PathBuf::from(String::from_utf16_lossy(&name[..length]))
             })
-            .collect();
+            .collect()
+    }
+}
+
+/// The files on the clipboard and whether they were cut.
+pub fn take_files() -> Option<(Vec<PathBuf>, bool)> {
+    let _clipboard = Clipboard::open().ok()?;
+    unsafe {
+        let paths = file_names(HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0));
         let cut = GetClipboardData(effect_format()).is_ok_and(|handle| {
             let memory = HGLOBAL(handle.0);
             let effect = GlobalLock(memory).cast::<u32>();
-            let cut = !effect.is_null() && effect.read_unaligned() & DROPEFFECT_MOVE != 0;
+            let cut = !effect.is_null() && effect.read_unaligned() & DROPEFFECT_MOVE.0 != 0;
             let _ = GlobalUnlock(memory);
             cut
         });
@@ -379,6 +440,10 @@ impl Drop for Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::{
+        Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL},
+        Ole::ReleaseStgMedium,
+    };
 
     #[test]
     fn copies_renames_and_moves() {
@@ -415,6 +480,32 @@ mod tests {
         );
         assert!(a.join("new.txt").exists() && !b.join("new.txt").exists());
         drop(watch);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn describes_files_to_other_programs() {
+        let root = std::env::temp_dir().join(format!("polka-carry-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("папка")).unwrap();
+        std::fs::write(root.join("один, два.txt"), "text").unwrap();
+        let paths = [root.join("папка"), root.join("один, два.txt")];
+        let format = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            let data = data_object(&paths).unwrap();
+            let mut medium = data.GetData(&format).unwrap();
+            assert_eq!(file_names(HDROP(medium.u.hGlobal.0)), paths);
+            ReleaseStgMedium(&mut medium);
+            drop(data);
+            CoUninitialize();
+        }
+        assert!(data_object(&[root.join("нет такого")]).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

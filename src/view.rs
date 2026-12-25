@@ -7,9 +7,9 @@ use crate::{
     theme::*,
 };
 use gpui::{
-    AnyElement, Context, Div, ExternalPaths, Focusable, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, SharedString, Stateful, Window, WindowControlArea, anchored, container_query,
-    deferred, div, prelude::*, px, relative, rgb, rgba, uniform_list,
+    AnyElement, Context, Div, DragMoveEvent, ExternalPaths, Focusable, FontWeight, MouseButton,
+    MouseDownEvent, Pixels, Point, SharedString, Stateful, Window, WindowControlArea, anchored,
+    container_query, deferred, div, prelude::*, px, relative, rgb, rgba, uniform_list,
 };
 use std::path::{Path, PathBuf};
 
@@ -67,6 +67,12 @@ impl Render for Polka {
             .on_action(cx.listener(Self::focus_filter))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::toggle_map))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<Dragged>, window, cx| {
+                    let dragged = event.drag(cx).clone();
+                    this.carry_out(&dragged, window, cx);
+                }),
+            )
             .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), {
                 cx.listener(|this, _, window, cx| this.go_back(&GoBack, window, cx))
             })
@@ -218,10 +224,18 @@ impl Polka {
         dir: PathBuf,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let here = dir.clone();
         element
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(rgb(STICKER)))
+            .drag_over::<ExternalPaths>(move |style, paths, _, _| {
+                // Our own files that came back lie here already.
+                if paths.paths().iter().all(|p| p.parent() == Some(&here)) {
+                    return style;
+                }
+                style.bg(rgb(STICKER))
+            })
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
-                // The other program was told "copy", so the originals stay with it.
+                // The other program was told "copy", so the originals stay with it. Our own files
+                // that left the window and came back are copied too: that is what Windows shows.
                 this.drop_files(paths.paths().to_vec(), dir.clone(), true, window, cx);
             }))
     }
