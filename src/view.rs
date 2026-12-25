@@ -3,13 +3,13 @@
 use crate::{
     files::{Entry, count_label, format_date, format_size, plural},
     polka::*,
-    sizes,
+    shell, sizes,
     theme::*,
 };
 use gpui::{
-    AnyElement, Context, Div, DragMoveEvent, ExternalPaths, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Stateful, Window, WindowControlArea, anchored,
-    container_query, deferred, div, prelude::*, px, relative, rgb, rgba, uniform_list,
+    AnyElement, Context, Div, ExternalPaths, Focusable, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, Point, SharedString, Stateful, Window, WindowControlArea, anchored, container_query,
+    deferred, div, prelude::*, px, relative, rgb, rgba, uniform_list,
 };
 use std::path::{Path, PathBuf};
 
@@ -67,12 +67,6 @@ impl Render for Polka {
             .on_action(cx.listener(Self::focus_filter))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::toggle_map))
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<Dragged>, window, cx| {
-                    let dragged = event.drag(cx).clone();
-                    this.carry_out(&dragged, window, cx);
-                }),
-            )
             .on_mouse_down(MouseButton::Navigate(gpui::NavigationDirection::Back), {
                 cx.listener(|this, _, window, cx| this.go_back(&GoBack, window, cx))
             })
@@ -876,6 +870,7 @@ impl Polka {
         } else {
             vec![entry.path.clone()]
         };
+        let view = cx.weak_entity();
         let drag_name: SharedString = match chosen.len() {
             1 => entry.name.clone().into(),
             n => plural(n, ["объект", "объекта", "объектов"]).into(),
@@ -935,7 +930,9 @@ impl Polka {
                             .child(size_text),
                     ),
             )
-            .on_drag(Dragged(chosen), move |_, _, _, cx| {
+            .on_mouse_down(MouseButton::Left, |_, _, _| shell::file_pressed())
+            .on_drag(Dragged(chosen), move |dragged, _, window, cx| {
+                let _ = view.update(cx, |this, cx| this.follow_drag(dragged, window, cx));
                 let name = drag_name.clone();
                 cx.new(|_| DragLabel(name))
             })

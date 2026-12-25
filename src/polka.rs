@@ -192,6 +192,7 @@ impl Focusable for Polka {
 
 impl Polka {
     pub fn new(start: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        shell::stay_behind_while_dragging(window_id(window));
         let home = shell::known_folder(&FOLDERID_Profile).unwrap_or_else(|| r"C:\".into());
         let places = [
             ("Домой", "profile", &FOLDERID_Profile),
@@ -1088,18 +1089,30 @@ impl Polka {
         }
     }
 
-    /// Lets dragged files go on to other programs once the mouse leaves the window.
-    pub fn carry_out(&mut self, dragged: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
+    /// Lets dragged files go on to other programs once the mouse is over one of them.
+    ///
+    /// It looks where the mouse is by itself: Windows stops reporting moves over other programs
+    /// when this window is not in front.
+    pub fn follow_drag(&mut self, dragged: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
         let owner = window_id(window);
-        if !shell::mouse_left(owner) {
-            return;
-        }
-        cx.stop_active_drag(window);
-        let result = shell::carry(dragged.0.clone(), owner);
-        cx.spawn(async move |this, cx| {
-            if let Ok(Err(error)) = result.await {
-                let _ = this.update(cx, |this, cx| this.say(error.message(), cx));
+        let paths = dragged.0.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(15))
+                    .await;
+                if !cx.update(|_, cx| cx.has_active_drag())? {
+                    return gpui::Result::<()>::Ok(());
+                }
+                if shell::mouse_left(owner) {
+                    break;
+                }
             }
+            cx.update(|window, cx| cx.stop_active_drag(window))?;
+            if let Ok(Err(error)) = shell::carry(paths, owner).await {
+                this.update(cx, |this, cx| this.say(error.message(), cx))?;
+            }
+            Ok(())
         })
         .detach();
     }

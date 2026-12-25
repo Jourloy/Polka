@@ -3,7 +3,7 @@
 
 use futures::channel::oneshot;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ffi::c_void,
     mem::size_of,
     path::{Path, PathBuf},
@@ -15,7 +15,8 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_CANCELLED, GlobalFree, HANDLE, HGLOBAL, HWND, POINT, WAIT_OBJECT_0,
+            CloseHandle, ERROR_CANCELLED, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT,
+            POINT, WAIT_OBJECT_0, WPARAM,
         },
         Storage::FileSystem::{
             FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME,
@@ -37,16 +38,20 @@ use windows::{
             Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
         },
         UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             Shell::{
-                BHID_DataObject, Common::ITEMIDLIST, DROPFILES, DragQueryFileW,
+                BHID_DataObject, Common::ITEMIDLIST, DROPFILES, DefSubclassProc, DragQueryFileW,
                 FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING,
                 FOFX_RECYCLEONDELETE, FileOperation, HDROP, IFileOperation, ILFree, IShellItem,
                 KF_FLAG_DEFAULT, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
                 SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
-                SHELLEXECUTEINFOW, SHGetKnownFolderPath, SHParseDisplayName, ShellExecuteExW,
+                SHELLEXECUTEINFOW, SHGetKnownFolderPath, SHParseDisplayName, SetWindowSubclass,
+                ShellExecuteExW,
             },
             WindowsAndMessaging::{
-                GetCursorPos, KillTimer, SW_SHOWNORMAL, SetTimer, WindowFromPoint,
+                EVENT_SYSTEM_FOREGROUND, GetCursorPos, HTCLIENT, KillTimer, MA_NOACTIVATE,
+                SW_SHOWNORMAL, SetForegroundWindow, SetTimer, WINEVENT_OUTOFCONTEXT,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WindowFromPoint,
             },
         },
     },
@@ -238,6 +243,87 @@ type Carried = (Vec<PathBuf>, isize, oneshot::Sender<Result<()>>);
 
 thread_local! {
     static CARRIED: RefCell<Option<Carried>> = const { RefCell::new(None) };
+    /// The mouse button went down in our window, but the window has not come to the front.
+    static BEHIND: Cell<bool> = const { Cell::new(false) };
+    /// The mouse button went down on a file.
+    static FILE_PRESSED: Cell<bool> = const { Cell::new(false) };
+    /// The window that came to the front last. A press on a window behind takes the activity from
+    /// it before anyone can ask which one it was.
+    static FRONT: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+/// Lets files be dragged out of a window that is behind others, the way File Explorer does it:
+/// a press on a file brings the window to the front only when the button is released.
+pub fn stay_behind_while_dragging(window: isize) {
+    unsafe {
+        let _ = SetWindowSubclass(HWND(window as *mut c_void), Some(press), 0, 0);
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(came_to_front),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+    }
+}
+
+extern "system" fn came_to_front(
+    _: HWINEVENTHOOK,
+    _: u32,
+    window: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    FRONT.set(window);
+}
+
+/// Tells that the press being handled right now is on a file.
+pub fn file_pressed() {
+    FILE_PRESSED.set(true);
+}
+
+extern "system" fn press(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    let pass_on = || unsafe { DefSubclassProc(window, message, wparam, lparam) };
+    let come_forward = || {
+        if BEHIND.take() {
+            let _ = unsafe { SetForegroundWindow(window) };
+        }
+    };
+    match message {
+        // Windows asks this before the press itself, when nobody knows yet what is under the mouse.
+        WM_MOUSEACTIVATE => {
+            let (area, button) = (lparam.0 as u32 & 0xFFFF, lparam.0 as u32 >> 16);
+            BEHIND.set(area == HTCLIENT && button == WM_LBUTTONDOWN);
+            if BEHIND.get() {
+                return LRESULT(MA_NOACTIVATE as isize);
+            }
+            pass_on()
+        }
+        WM_LBUTTONDOWN => {
+            FILE_PRESSED.set(false);
+            let result = pass_on();
+            if !FILE_PRESSED.get() {
+                come_forward();
+            }
+            result
+        }
+        WM_LBUTTONUP => {
+            come_forward();
+            pass_on()
+        }
+        _ => pass_on(),
+    }
 }
 
 /// True when the mouse is over another program, even one that covers a part of our window.
@@ -264,6 +350,10 @@ pub fn carry(paths: Vec<PathBuf>, owner: isize) -> oneshot::Receiver<Result<()>>
 extern "system" fn start_carrying(_: HWND, _: u32, timer: usize, _: u32) {
     let _ = unsafe { KillTimer(None, timer) };
     if let Some((paths, owner, report)) = CARRIED.take() {
+        // The window stays behind, so the one in front gets back the activity the press took away.
+        if BEHIND.take() {
+            let _ = unsafe { SetForegroundWindow(FRONT.get()) };
+        }
         let owner = HWND(owner as *mut c_void);
         // Whoever takes the files copies or moves them; nothing is deleted here.
         let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
@@ -444,6 +534,57 @@ mod tests {
         Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL},
         Ole::ReleaseStgMedium,
     };
+
+    #[test]
+    fn press_on_a_file_keeps_the_window_behind_until_release() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HTCAPTION, SendMessageW, WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+        extern "system" fn row(
+            window: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            _: usize,
+            _: usize,
+        ) -> LRESULT {
+            if message == WM_LBUTTONDOWN && lparam.0 != 0 {
+                file_pressed();
+            }
+            unsafe { DefSubclassProc(window, message, wparam, lparam) }
+        }
+        let class = w!("STATIC");
+        let style = (WINDOW_EX_STYLE(0), WINDOW_STYLE(0));
+        let window = unsafe {
+            CreateWindowExW(
+                style.0, class, None, style.1, 0, 0, 9, 9, None, None, None, None,
+            )
+        }
+        .unwrap();
+        let send = |message, lparam| unsafe {
+            SendMessageW(window, message, None, Some(LPARAM(lparam))).0
+        };
+        let ask = |area: u32| send(WM_MOUSEACTIVATE, (WM_LBUTTONDOWN << 16 | area) as isize);
+        let _ = unsafe { SetWindowSubclass(window, Some(row), 1, 0) };
+        stay_behind_while_dragging(window.0 as isize);
+
+        ask(HTCAPTION);
+        assert!(!BEHIND.get(), "the title bar is left to the window");
+
+        assert_eq!(ask(HTCLIENT), MA_NOACTIVATE as isize);
+        send(WM_LBUTTONDOWN, 0);
+        assert!(
+            !BEHIND.get(),
+            "a press past the files comes forward at once"
+        );
+
+        ask(HTCLIENT);
+        send(WM_LBUTTONDOWN, 1);
+        assert!(BEHIND.get(), "a press on a file waits");
+        send(WM_LBUTTONUP, 1);
+        assert!(!BEHIND.get(), "a click on a file comes forward on release");
+        unsafe { DestroyWindow(window) }.unwrap();
+    }
 
     #[test]
     fn copies_renames_and_moves() {
