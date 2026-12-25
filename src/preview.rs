@@ -66,7 +66,7 @@ impl Preview {
                                 this.note = format!("{width} × {height} · {}", this.note).into();
                                 Content::Picture(image)
                             }
-                            Err(_) => Content::Card("Windows не смогла открыть это изображение"),
+                            Err(_) => Content::Card("Windows could not open this picture"),
                         };
                         cx.notify();
                     });
@@ -76,7 +76,7 @@ impl Preview {
             Kind::Video | Kind::Audio => Content::Media(Player::open(path.clone()), None),
             Kind::Code => match read_text(&path) {
                 Ok(text) => Content::Text(text.into()),
-                Err(_) => Content::Card("Не удалось прочитать файл"),
+                Err(_) => Content::Card("The file could not be read"),
             },
             _ => Content::Card(""),
         };
@@ -267,7 +267,7 @@ impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Content::Media(player, frame) = &mut self.content {
             if player.state.failed() {
-                self.content = Content::Card("Windows не может проиграть этот формат");
+                self.content = Content::Card("Windows cannot play this format");
             } else {
                 if let Some(new) = player.state.take_frame()
                     && let Some(old) = frame.replace(new)
@@ -294,7 +294,7 @@ impl Render for Preview {
             Content::Loading => div()
                 .p(px(48.))
                 .text_color(rgb(MUTED))
-                .child("Открываю…")
+                .child("Opening…")
                 .into_any_element(),
             Content::Picture(image) => picture(image).into_any_element(),
             Content::Drawn => img(self.path.clone())

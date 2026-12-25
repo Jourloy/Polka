@@ -35,7 +35,7 @@ impl Marks {
             let aside = file.with_extension("broken.json");
             let _ = std::fs::copy(&file, &aside);
             problem = Some(format!(
-                "Метки не прочитались ({error}). Копия: {}",
+                "Marks could not be read ({error}). Copy: {}",
                 aside.display()
             ));
             BTreeMap::new()

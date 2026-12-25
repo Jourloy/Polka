@@ -78,15 +78,15 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Folder => "Папка",
-            Self::Image => "Изображение",
-            Self::Video => "Видео",
-            Self::Audio => "Аудио",
-            Self::Archive => "Архив",
-            Self::Document => "Документ",
-            Self::Code => "Текст",
-            Self::App => "Программа",
-            Self::Other => "Файл",
+            Self::Folder => "Folder",
+            Self::Image => "Picture",
+            Self::Video => "Video",
+            Self::Audio => "Audio",
+            Self::Archive => "Archive",
+            Self::Document => "Document",
+            Self::Code => "Text",
+            Self::App => "Program",
+            Self::Other => "File",
         }
     }
 }
@@ -179,10 +179,10 @@ fn is_rebuildable(name: &str, siblings: &HashSet<String>) -> bool {
 }
 
 pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
     let mut unit = 0;
-    // 1023.95 would print as "1024,0", so it moves to the next unit too.
+    // 1023.95 would print as "1024.0", so it moves to the next unit too.
     while value >= 1023.95 && unit + 1 < UNITS.len() {
         value /= 1024.;
         unit += 1;
@@ -190,32 +190,23 @@ pub fn format_size(bytes: u64) -> String {
     if unit == 0 || value >= 99.95 {
         format!("{value:.0} {}", UNITS[unit])
     } else {
-        format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
-/// `plural(3, ["файл", "файла", "файлов"])` gives "3 файла".
-pub fn plural(n: usize, forms: [&str; 3]) -> String {
-    let form = match (n % 10, n % 100) {
-        (_, 11..=14) => 2,
-        (1, _) => 0,
-        (2..=4, _) => 1,
-        _ => 2,
-    };
-    format!("{n} {}", forms[form])
+/// `plural(3, "file")` gives "3 files".
+pub fn plural(n: usize, noun: &str) -> String {
+    let ending = if n == 1 { "" } else { "s" };
+    format!("{n} {noun}{ending}")
 }
 
 pub fn count_label(dirs: usize, files: usize) -> String {
-    format!(
-        "{} · {}",
-        plural(dirs, ["папка", "папки", "папок"]),
-        plural(files, ["файл", "файла", "файлов"])
-    )
+    format!("{} · {}", plural(dirs, "folder"), plural(files, "file"))
 }
 
 pub fn format_date(ticks: u64) -> String {
     const MONTHS: [&str; 12] = [
-        "янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let file_time = FILETIME {
         dwLowDateTime: ticks as u32,
@@ -232,12 +223,12 @@ pub fn format_date(ticks: u64) -> String {
     };
     let month = MONTHS[(local.wMonth as usize).clamp(1, 12) - 1];
     if local.wYear != now.wYear {
-        format!("{} {month} {}", local.wDay, local.wYear)
+        format!("{month} {}, {}", local.wDay, local.wYear)
     } else if (local.wMonth, local.wDay) == (now.wMonth, now.wDay) {
-        format!("сегодня, {:02}:{:02}", local.wHour, local.wMinute)
+        format!("today, {:02}:{:02}", local.wHour, local.wMinute)
     } else {
         format!(
-            "{} {month}, {:02}:{:02}",
+            "{month} {}, {:02}:{:02}",
             local.wDay, local.wHour, local.wMinute
         )
     }
@@ -262,27 +253,18 @@ mod tests {
 
     #[test]
     fn sizes_read_naturally() {
-        assert_eq!(format_size(0), "0 Б");
-        assert_eq!(format_size(1023), "1023 Б");
-        assert_eq!(format_size(1536), "1,5 КБ");
-        assert_eq!(format_size(1024 * 1024 - 1), "1,0 МБ");
-        assert_eq!(format_size(150 * 1024 * 1024), "150 МБ");
-        assert_eq!(format_size(5 * 1024 * 1024 * 1024), "5,0 ГБ");
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(1023), "1023 B");
+        assert_eq!(format_size(1536), "1.5 KB");
+        assert_eq!(format_size(1024 * 1024 - 1), "1.0 MB");
+        assert_eq!(format_size(150 * 1024 * 1024), "150 MB");
+        assert_eq!(format_size(5 * 1024 * 1024 * 1024), "5.0 GB");
     }
 
     #[test]
-    fn russian_plurals() {
-        let forms = ["файл", "файла", "файлов"];
-        for (n, text) in [
-            (0, "0 файлов"),
-            (1, "1 файл"),
-            (3, "3 файла"),
-            (11, "11 файлов"),
-            (21, "21 файл"),
-            (112, "112 файлов"),
-        ] {
-            assert_eq!(plural(n, forms), text);
-        }
+    fn only_one_is_singular() {
+        assert_eq!(count_label(0, 1), "0 folders · 1 file");
+        assert_eq!(count_label(1, 21), "1 folder · 21 files");
     }
 
     #[test]

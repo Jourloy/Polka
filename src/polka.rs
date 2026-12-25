@@ -195,12 +195,12 @@ impl Polka {
         shell::stay_behind_while_dragging(window_id(window));
         let home = shell::known_folder(&FOLDERID_Profile).unwrap_or_else(|| r"C:\".into());
         let places = [
-            ("Домой", "profile", &FOLDERID_Profile),
-            ("Рабочий стол", "desktop", &FOLDERID_Desktop),
-            ("Загрузки", "downloads", &FOLDERID_Downloads),
-            ("Документы", "document", &FOLDERID_Documents),
-            ("Изображения", "image", &FOLDERID_Pictures),
-            ("Видео", "video-clip", &FOLDERID_Videos),
+            ("Home", "profile", &FOLDERID_Profile),
+            ("Desktop", "desktop", &FOLDERID_Desktop),
+            ("Downloads", "downloads", &FOLDERID_Downloads),
+            ("Documents", "document", &FOLDERID_Documents),
+            ("Pictures", "image", &FOLDERID_Pictures),
+            ("Videos", "video-clip", &FOLDERID_Videos),
         ]
         .into_iter()
         .filter_map(|(name, icon, id)| Some((name, icon, shell::known_folder(id)?)))
@@ -212,7 +212,7 @@ impl Polka {
             .unwrap_or_else(|| home.join(".polka"));
         let (marks, notice) = Marks::load(data.join("marks.json"));
 
-        let filter = cx.new(|cx| TextInput::new("", "Фильтр", cx));
+        let filter = cx.new(|cx| TextInput::new("", "Filter", cx));
         cx.subscribe_in(&filter, window, |this, _, event, window, cx| match event {
             InputEvent::Change => {
                 this.filter_text = this.filter.read(cx).text().to_lowercase();
@@ -346,9 +346,9 @@ impl Polka {
             }
             Err(error) => {
                 self.error = Some(match error.kind() {
-                    std::io::ErrorKind::NotFound => "Такой папки нет".into(),
+                    std::io::ErrorKind::NotFound => "This folder does not exist".into(),
                     std::io::ErrorKind::PermissionDenied => {
-                        "Windows не даёт открыть эту папку".into()
+                        "Windows does not let this folder be opened".into()
                     }
                     _ => error.to_string().into(),
                 });
@@ -673,7 +673,7 @@ impl Polka {
 
     pub fn edit_address(&mut self, _: &EditAddress, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.dir().display().to_string();
-        let input = cx.new(|cx| TextInput::new(text, "Путь к папке", cx));
+        let input = cx.new(|cx| TextInput::new(text, "Folder path", cx));
         cx.subscribe_in(
             &input,
             window,
@@ -688,7 +688,7 @@ impl Polka {
                         let is_dir = !path.is_file();
                         this.reveal(path, is_dir, window, cx);
                     } else {
-                        this.say("Нужен полный путь, например D:\\Games", cx);
+                        this.say("A full path is needed, for example D:\\Games", cx);
                         this.focus.focus(window, cx);
                     }
                 }
@@ -940,7 +940,7 @@ impl Polka {
 
     fn save_marks(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = self.marks.save() {
-            self.say(format!("Метки не сохранились: {error}"), cx);
+            self.say(format!("Marks were not saved: {error}"), cx);
         }
     }
 
@@ -1138,13 +1138,13 @@ impl Polka {
         self.menu = None;
         let path = (1..)
             .map(|n| match n {
-                1 => self.dir().join("Новая папка"),
-                n => self.dir().join(format!("Новая папка ({n})")),
+                1 => self.dir().join("New folder"),
+                n => self.dir().join(format!("New folder ({n})")),
             })
             .find(|p| !p.exists())
             .expect("a free name");
         if let Err(error) = std::fs::create_dir(&path) {
-            self.say(format!("Папка не создана: {error}"), cx);
+            self.say(format!("The folder was not created: {error}"), cx);
             return;
         }
         // The folder is on disk already, so it can be shown and renamed without waiting.
@@ -1166,7 +1166,7 @@ impl Polka {
             _ => name.len(),
         };
         let input = cx.new(|cx| {
-            let mut input = TextInput::new(name, "Имя", cx);
+            let mut input = TextInput::new(name, "Name", cx);
             input.select(0..stem);
             input
         });
@@ -1200,7 +1200,7 @@ impl Polka {
             return;
         }
         if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
-            self.say("В имени нельзя использовать \\ / : * ? \" < > |", cx);
+            self.say("A name cannot contain \\ / : * ? \" < > |", cx);
             return;
         }
         self.run(FileOp::Rename { path, name }, window, cx);
@@ -1282,7 +1282,7 @@ pub fn title(dir: &Path) -> String {
     match dir.file_name() {
         Some(name) => name.to_string_lossy().into_owned(),
         None => format!(
-            "Диск {}",
+            "Drive {}",
             dir.display().to_string().trim_end_matches(['\\', ':'])
         ),
     }

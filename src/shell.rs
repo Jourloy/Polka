@@ -462,7 +462,7 @@ pub fn drives() -> Vec<Drive> {
             Some(Drive {
                 path: PathBuf::from(format!("{letter}:\\")),
                 name: if label.is_empty() {
-                    format!("Диск {letter}")
+                    format!("Drive {letter}")
                 } else {
                     format!("{label} ({letter}:)")
                 },

@@ -291,7 +291,7 @@ impl Polka {
                 .font_family(DISPLAY)
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(24.))
-                .child("Полка"),
+                .child("Polka"),
         );
         let pinned: Vec<_> = self
             .marks
@@ -299,14 +299,14 @@ impl Polka {
             .map(|(p, m)| (p.clone(), m.clone()))
             .collect();
         if !pinned.is_empty() {
-            content = content.child(caption("закреплено"));
+            content = content.child(caption("pinned"));
             for (path, mark) in pinned {
                 let id = SharedString::from(format!("pin-{}", path.display()));
                 let icon_name = mark.icon.as_deref().unwrap_or("folder").to_string();
                 content = content.child(place(id, &icon_name, mark.color, title(&path), path, cx));
             }
         }
-        content = content.child(caption("места"));
+        content = content.child(caption("places"));
         for (name, icon_name, path) in &self.places {
             let color = self.marks.get(path).and_then(|m| m.color);
             content = content.child(place(
@@ -318,7 +318,7 @@ impl Polka {
                 cx,
             ));
         }
-        content = content.child(caption("диски"));
+        content = content.child(caption("drives"));
         for drive in &self.drives {
             let used = 1. - drive.free as f64 / drive.total.max(1) as f64;
             let id = SharedString::from(drive.path.display().to_string());
@@ -351,7 +351,7 @@ impl Polka {
                                 .text_size(px(12.))
                                 .text_color(rgb(SIDEBAR_MUTED))
                                 .child(format!(
-                                    "свободно {} из {}",
+                                    "{} free of {}",
                                     format_size(drive.free),
                                     format_size(drive.total)
                                 )),
@@ -472,7 +472,7 @@ impl Polka {
             .child(
                 tinted_button("new-folder", STICKER, SHEET)
                     .child(icon("plus", 16., INK))
-                    .child("Папка")
+                    .child("Folder")
                     .on_click(
                         cx.listener(|this, _, window, cx| this.new_folder(&NewFolder, window, cx)),
                     ),
@@ -565,16 +565,17 @@ impl Polka {
         let shown = self.view.iter().map(|i| self.size_of(&self.entries[*i]).0);
         let mut summary = format_size(shown.sum());
         if self.sizes.running() {
-            summary = format!("считаю… {summary}");
+            summary = format!("counting… {summary}");
         }
-        let modes =
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(summary)
-                .child(div().flex().children(
-                    [(false, "list", "список"), (true, "map", "карта")].map(
+        let modes = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(summary)
+            .child(
+                div()
+                    .flex()
+                    .children([(false, "list", "list"), (true, "map", "map")].map(
                         |(map, icon_name, name)| {
                             let on = self.map == map;
                             div()
@@ -593,15 +594,15 @@ impl Polka {
                                     cx.notify();
                                 }))
                         },
-                    ),
-                ));
+                    )),
+            );
         let mut left = count_label(folders, self.view.len() - folders);
         if self.selected.len() > 1 {
             let bytes = self.chosen().map(|e| self.size_of(e).0).sum();
-            left = format!("выбрано {} · {}", self.selected.len(), format_size(bytes));
+            left = format!("{} selected · {}", self.selected.len(), format_size(bytes));
         }
         if self.working > 0 {
-            left = "работаю с файлами…".into();
+            left = "working on files…".into();
         }
 
         let body = if self.map {
@@ -679,10 +680,7 @@ impl Polka {
     fn concealed_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (count, bytes) = self.concealed();
         (count > 0).then(|| {
-            let items = plural(
-                count,
-                ["скрытый объект", "скрытых объекта", "скрытых объектов"],
-            );
+            let items = plural(count, "hidden item");
             div()
                 .id("concealed")
                 .flex()
@@ -697,8 +695,8 @@ impl Polka {
                 .text_color(rgb(MUTED))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(STICKER)).text_color(rgb(INK)))
-                .child(format!("Ещё {items} · {}", format_size(bytes)))
-                .child("показать")
+                .child(format!("{items} · {}", format_size(bytes)))
+                .child("show")
                 .on_click(
                     cx.listener(|this, _, window, cx| {
                         this.toggle_hidden(&ToggleHidden, window, cx)
@@ -711,9 +709,9 @@ impl Polka {
         if self.view.is_empty() {
             let text = self.error.clone().unwrap_or_else(|| {
                 if self.entries.is_empty() {
-                    "Здесь пусто"
+                    "Nothing here"
                 } else {
-                    "Ничего не нашлось"
+                    "Nothing found"
                 }
                 .into()
             });
@@ -759,13 +757,13 @@ impl Polka {
             .text_size(px(12.))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(column("by-color", "Цвет", SortBy::Color).w(px(38.)))
-            .child(column("by-name", "Имя", SortBy::Name).flex_1())
+            .child(column("by-color", "Color", SortBy::Color).w(px(38.)))
+            .child(column("by-name", "Name", SortBy::Name).flex_1())
             .when(wide, |this| {
-                this.child(column("by-date", "Изменён", SortBy::Date).w(px(118.)))
+                this.child(column("by-date", "Modified", SortBy::Date).w(px(118.)))
             })
             .child(
-                column("by-size", "Размер", SortBy::Size)
+                column("by-size", "Size", SortBy::Size)
                     .w(px(size_width(wide)))
                     .justify_end(),
             );
@@ -854,13 +852,13 @@ impl Polka {
                             .bg(rgb(WARNING_SOFT))
                             .text_color(rgb(WARNING))
                             .text_size(px(12.))
-                            .child("можно пересоздать"),
+                            .child("can be rebuilt"),
                     )
                 }),
         };
         // Sizes that are still growing are grey; a folder that could not be read is a lower bound.
         let size_text = match (done, partial) {
-            (true, true) if bytes == 0 => "нет доступа".into(),
+            (true, true) if bytes == 0 => "no access".into(),
             (true, true) => format!("≥ {}", format_size(bytes)),
             _ => format_size(bytes),
         };
@@ -873,7 +871,7 @@ impl Polka {
         let view = cx.weak_entity();
         let drag_name: SharedString = match chosen.len() {
             1 => entry.name.clone().into(),
-            n => plural(n, ["объект", "объекта", "объектов"]).into(),
+            n => plural(n, "item").into(),
         };
         let row = div()
             .id(("row", index))
@@ -1086,11 +1084,13 @@ impl Polka {
                         .font_family(DISPLAY)
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(20.))
-                        .child("Ничего не выбрано"),
+                        .child("Nothing selected"),
                 )
-                .child(div().text_color(rgb(MUTED)).text_size(px(13.)).child(
-                    "Выбери папку или файл: здесь появятся размер, содержимое, цвет и иконка.",
-                ))
+                .child(
+                    div().text_color(rgb(MUTED)).text_size(px(13.)).child(
+                        "Pick a folder or a file to see its size, contents, color and icon.",
+                    ),
+                )
                 .child(self.key_hints());
         }
         let single = self.single();
@@ -1106,8 +1106,8 @@ impl Polka {
             None => (
                 "layers".into(),
                 None,
-                plural(self.selected.len(), ["объект", "объекта", "объектов"]),
-                "Выбрано вместе".into(),
+                plural(self.selected.len(), "item"),
+                "Selected together".into(),
             ),
         };
         let percent = bytes as f64 / total.max(1) as f64;
@@ -1161,9 +1161,9 @@ impl Polka {
                             .text_size(px(12.))
                             .text_color(rgb(MUTED))
                             .child(if counting {
-                                "считаю…".to_string()
+                                "counting…".to_string()
                             } else {
-                                format!("{:.0}% от «{}»", percent * 100., title(self.dir()))
+                                format!("{:.0}% of “{}”", percent * 100., title(self.dir()))
                             }),
                     ),
             )
@@ -1181,9 +1181,9 @@ impl Polka {
                                     .chosen()
                                     .all(|e| self.marks.get(&e.path).is_some_and(|m| m.pinned))
                                 {
-                                    "Открепить"
+                                    "Unpin"
                                 } else {
-                                    "Закрепить"
+                                    "Pin"
                                 },
                             )
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1194,7 +1194,7 @@ impl Polka {
                         tinted_button("recycle", SHEET, DANGER_SOFT)
                             .text_color(rgb(DANGER))
                             .child(icon("trash", 16., DANGER))
-                            .child("В корзину")
+                            .child("Recycle")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.recycle(&Recycle, window, cx)
                             })),
@@ -1206,16 +1206,16 @@ impl Polka {
 
     fn key_hints(&self) -> impl IntoElement {
         let hints = [
-            ("Пробел", "предпросмотр"),
-            ("Enter", "открыть"),
-            ("Backspace", "папка выше"),
-            ("F2", "переименовать"),
-            ("Ctrl F", "фильтр"),
-            ("Ctrl L", "путь"),
-            ("Ctrl T", "новая вкладка"),
-            ("Ctrl M", "карта размеров"),
-            ("Ctrl H", "скрытые файлы"),
-            ("F5", "пересчитать"),
+            ("Space", "preview"),
+            ("Enter", "open"),
+            ("Backspace", "parent folder"),
+            ("F2", "rename"),
+            ("Ctrl F", "filter"),
+            ("Ctrl L", "path"),
+            ("Ctrl T", "new tab"),
+            ("Ctrl M", "size map"),
+            ("Ctrl H", "hidden files"),
+            ("F5", "recount"),
         ];
         div()
             .flex()
@@ -1256,7 +1256,7 @@ impl Polka {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(section_title("Внутри"))
+                .child(section_title("Inside"))
                 .child(count_label(inside.folders, inside.files))
                 .children(
                     inside
@@ -1316,7 +1316,7 @@ impl Polka {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(section_title("Цвет"))
+            .child(section_title("Color"))
             .child(self.swatches(current, cx))
     }
 
@@ -1370,7 +1370,7 @@ impl Polka {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(section_title("Иконка"))
+            .child(section_title("Icon"))
             .child(
                 div()
                     .flex()
@@ -1414,28 +1414,19 @@ impl Polka {
                 cx.notify();
             }));
         let menu = if self.selected.is_empty() {
-            menu.child(menu_item(
-                "Новая папка",
-                "Ctrl Shift N",
-                cx,
-                |t, w, cx| t.new_folder(&NewFolder, w, cx),
-            ))
-            .child(menu_item("Вставить", "Ctrl V", cx, |t, w, cx| {
+            menu.child(menu_item("New folder", "Ctrl Shift N", cx, |t, w, cx| {
+                t.new_folder(&NewFolder, w, cx)
+            }))
+            .child(menu_item("Paste", "Ctrl V", cx, |t, w, cx| {
                 t.paste_files(&PasteFiles, w, cx)
             }))
-            .child(menu_item(
-                "Копировать путь",
-                "Ctrl Shift C",
-                cx,
-                |t, w, cx| t.copy_path(&CopyPath, w, cx),
-            ))
+            .child(menu_item("Copy path", "Ctrl Shift C", cx, |t, w, cx| {
+                t.copy_path(&CopyPath, w, cx)
+            }))
             .child(line())
-            .child(menu_item(
-                "Показать в Проводнике",
-                "",
-                cx,
-                |t, w, cx| t.show_in_explorer(&ShowInExplorer, w, cx),
-            ))
+            .child(menu_item("Show in File Explorer", "", cx, |t, w, cx| {
+                t.show_in_explorer(&ShowInExplorer, w, cx)
+            }))
         } else {
             let folder = self.single().is_some_and(|e| e.is_dir());
             let color = self.single().and_then(|e| self.marks.get(&e.path)?.color);
@@ -1447,62 +1438,44 @@ impl Polka {
                     .child(self.swatches(color, cx)),
             )
             .child(line().mt(px(0.)))
-            .child(menu_item("Открыть", "Enter", cx, |t, w, cx| {
+            .child(menu_item("Open", "Enter", cx, |t, w, cx| {
                 t.open(&Open, w, cx)
             }))
             .when(folder, |this| {
                 this.child(menu_item(
-                    "Открыть в новой вкладке",
+                    "Open in new tab",
                     "Ctrl Enter",
                     cx,
                     |t, w, cx| t.open_in_tab(&OpenInTab, w, cx),
                 ))
             })
-            .child(menu_item(
-                "Предпросмотр",
-                "Пробел",
-                cx,
-                |t, w, cx| t.toggle_preview(&TogglePreview, w, cx),
-            ))
+            .child(menu_item("Preview", "Space", cx, |t, w, cx| {
+                t.toggle_preview(&TogglePreview, w, cx)
+            }))
             .child(line())
-            .child(menu_item("Вырезать", "Ctrl X", cx, |t, w, cx| {
+            .child(menu_item("Cut", "Ctrl X", cx, |t, w, cx| {
                 t.cut_files(&CutFiles, w, cx)
             }))
-            .child(menu_item(
-                "Копировать",
-                "Ctrl C",
-                cx,
-                |t, w, cx| t.copy_files(&CopyFiles, w, cx),
-            ))
-            .child(menu_item(
-                "Копировать путь",
-                "Ctrl Shift C",
-                cx,
-                |t, w, cx| t.copy_path(&CopyPath, w, cx),
-            ))
-            .child(menu_item(
-                "Переименовать",
-                "F2",
-                cx,
-                |t, w, cx| t.rename(&Rename, w, cx),
-            ))
-            .child(menu_item(
-                "Закрепить или открепить",
-                "",
-                cx,
-                |t, w, cx| t.toggle_pin(&TogglePin, w, cx),
-            ))
-            .child(menu_item("В корзину", "Del", cx, |t, w, cx| {
+            .child(menu_item("Copy", "Ctrl C", cx, |t, w, cx| {
+                t.copy_files(&CopyFiles, w, cx)
+            }))
+            .child(menu_item("Copy path", "Ctrl Shift C", cx, |t, w, cx| {
+                t.copy_path(&CopyPath, w, cx)
+            }))
+            .child(menu_item("Rename", "F2", cx, |t, w, cx| {
+                t.rename(&Rename, w, cx)
+            }))
+            .child(menu_item("Pin or unpin", "", cx, |t, w, cx| {
+                t.toggle_pin(&TogglePin, w, cx)
+            }))
+            .child(menu_item("Move to Recycle Bin", "Del", cx, |t, w, cx| {
                 t.recycle(&Recycle, w, cx)
             }))
             .child(line())
-            .child(menu_item(
-                "Показать в Проводнике",
-                "",
-                cx,
-                |t, w, cx| t.show_in_explorer(&ShowInExplorer, w, cx),
-            ))
-            .child(menu_item("Свойства Windows", "", cx, |t, w, cx| {
+            .child(menu_item("Show in File Explorer", "", cx, |t, w, cx| {
+                t.show_in_explorer(&ShowInExplorer, w, cx)
+            }))
+            .child(menu_item("Windows properties", "", cx, |t, w, cx| {
                 t.properties(&WindowsProperties, w, cx)
             }))
         };

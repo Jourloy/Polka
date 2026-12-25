@@ -83,7 +83,7 @@ fn main() {
                 ))),
                 window_min_size: Some(size(px(980.), px(560.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Полка".into()),
+                    title: Some("Polka".into()),
                     appears_transparent: true,
                     ..Default::default()
                 }),
